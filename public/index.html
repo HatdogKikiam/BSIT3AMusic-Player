@@ -14,19 +14,20 @@
       <button id="searchButton">Search</button>
     </div>
     <div id="results"></div>
-    <div id="player" style="display: none;">
+<div id="player" style="display: none;">
+      <div id="loading" style="display: none;">Loading...</div>
       <div id="trackInfo"></div>
       <img id="coverArt" src="" alt="Track Cover">
       <audio controls id="audioPlayer"></audio>
       <div id="lyrics"></div>
-      <button id="shuffleButton">
-        <img src="shuff.svg" alt="Shuffle">
+      <button id="shuffleButton" aria-label="Toggle Shuffle">
+        <img src="shuffle.png" alt="Shuffle">
       </button>      
-      <div id="goBack">&larr; Back to Search</div>
-      <button id="nextButton">
+      <div id="goBack" aria-label="Back to Search">&larr; Back to Search</div>
+      <button id="nextButton" aria-label="Next Track">
         <img src="nex.png" alt="Next">
       </button>      
-      <div id="previousButton">
+      <button id="previousButton" aria-label="Previous Track">
         <img src="prev.png" alt="Previous">
       </div>
       
