@@ -1,136 +1,182 @@
-let currentPlaylist = [];
-let shuffledPlaylist = [];
+// Global state
+let queue = [];
 let currentTrackIndex = 0;
+let isShuffled = false;
+let searchTimeout;
+let audioPlayer = null;
 
-// Shuffle function
+// Utils
 const shuffleArray = (array) => {
-  for (let i = array.length - 1; i > 0; i--) {
+  const copy = [...array];
+  for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [array[i], array[j]] = [array[j], array[i]];
+    [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-  return array;
+  return copy;
 };
 
-// Event listener for shuffle button
-document.getElementById('shuffleButton').addEventListener('click', () => {
-  if (currentPlaylist.length > 0) {
-    shuffledPlaylist = shuffleArray([...currentPlaylist]);
-    currentTrackIndex = 0;
-    playTrack(shuffledPlaylist[currentTrackIndex]);
-  }
-});
+const debounce = (func, delay) => {
+  let timeout;
+  return (...args) => {
+    clearTimeout(timeout);
+    timeout = setTimeout(() => func(...args), delay);
+  };
+};
 
-const playTrack = async (track) => {
-  const audioPlayer = document.getElementById('audioPlayer');
+// Search
+const searchTracks = async (query) => {
+  if (!query.trim()) return;
+  const resultsDiv = document.getElementById('results');
+  resultsDiv.innerHTML = '<div id="loading-search">Searching...</div>';
+  
+  try {
+    const response = await fetch(`/search?q=${encodeURIComponent(query)}`);
+    if (!response.ok) throw new Error(await response.text());
+    const data = await response.json();
+    
+    resultsDiv.innerHTML = '';
+    queue = data.tracks?.items || [];
+    currentTrackIndex = 0;
+    
+    if (queue.length === 0) {
+      resultsDiv.innerHTML = '<p>No results found.</p>';
+      return;
+    }
+
+    queue.forEach(track => {
+      const trackDiv = document.createElement('div');
+      trackDiv.classList.add('result-item');
+      
+      const trackInfo = document.createElement('p');
+      trackInfo.textContent = `${track.name} by ${track.artists.map(a => a.name).join(', ')}`;
+      trackDiv.appendChild(trackInfo);
+      
+      if (track.album?.images?.[0]) {
+        const coverImg = document.createElement('img');
+        coverImg.src = track.album.images[0].url;
+        trackDiv.appendChild(coverImg);
+      }
+      
+      trackDiv.addEventListener('click', () => {
+        fetchLyrics(track);
+        playTrack(track);
+      });
+      
+      resultsDiv.appendChild(trackDiv);
+    });
+  } catch (error) {
+    resultsDiv.innerHTML = `<p>Error: ${error.message}</p>`;
+    console.error('Search error:', error);
+  }
+};
+
+// Play track
+const playTrack = (track) => {
+  audioPlayer = document.getElementById('audioPlayer');
   const playerDiv = document.getElementById('player');
   const resultsDiv = document.getElementById('results');
   const trackInfoDiv = document.getElementById('trackInfo');
-  const searchDiv = document.getElementById('search');
   const coverArt = document.getElementById('coverArt');
+  const loadingDiv = document.getElementById('loading');
 
   if (track.preview_url) {
+    loadingDiv.style.display = 'block';
     audioPlayer.src = track.preview_url;
-    audioPlayer.play();
+    audioPlayer.play().catch(e => {
+      console.error('Play error:', e);
+      loadingDiv.style.display = 'none';
+    });
 
-    trackInfoDiv.textContent = `${track.name} by ${track.artists.map(artist => artist.name).join(', ')}`;
-    coverArt.src = track.album.images[0].url;
+    trackInfoDiv.textContent = `${track.name} by ${track.artists.map(a => a.name).join(', ')}`;
+    coverArt.src = track.album?.images[0]?.url || '';
+    coverArt.onerror = () => coverArt.src = '';
 
     playerDiv.style.display = 'flex';
     resultsDiv.style.display = 'none';
-    searchDiv.style.display = 'none';
   } else {
-    alert('No preview available for this track.');
+    alert('No preview available.');
+    loadingDiv.style.display = 'none';
   }
 
-  // Event listener for audio player to play the next track when the current one ends
-  audioPlayer.onended = () => {
-    currentTrackIndex++;
-    if (currentTrackIndex < shuffledPlaylist.length) {
-      playTrack(shuffledPlaylist[currentTrackIndex]);
-    } else {
-      // Playlist ended, reset index
-      currentTrackIndex = 0;
-    }
-  };
-
-  // Event listener for go back to search
-  document.getElementById('goBack').addEventListener('click', () => {
-    playerDiv.style.display = 'none';
-    resultsDiv.style.display = 'flex';
-    searchDiv.style.display = 'block';
-    searchInput.value = '';
-
-    audioPlayer.pause();
-  });
+  audioPlayer.onended = playNextTrack;
+  audioPlayer.onplay = () => loadingDiv.style.display = 'none';
 };
 
-document.getElementById('searchButton').addEventListener('click', async () => {
-  const query = document.getElementById('searchInput').value;
-  const response = await fetch(`/search?q=${encodeURIComponent(query)}`);
-  const data = await response.json();
-
-  const resultsDiv = document.getElementById('results');
-  resultsDiv.innerHTML = '';
-  currentPlaylist = data.tracks.items;
-  shuffledPlaylist = [...currentPlaylist];  // Initialize shuffledPlaylist
-
-  data.tracks.items.forEach(track => {
-    const trackDiv = document.createElement('div');
-    trackDiv.classList.add('result-item');
-
-    const trackInfo = document.createElement('p');
-    trackInfo.textContent = `${track.name} by ${track.artists.map(artist => artist.name).join(', ')}`;
-    trackDiv.appendChild(trackInfo);
-
-    if (track.album && track.album.images && track.album.images.length > 0) {
-      const coverImg = document.createElement('img');
-      coverImg.src = track.album.images[0].url;
-      coverImg.alt = 'Track Cover';
-      trackDiv.appendChild(coverImg);
-    }
-
-    trackDiv.addEventListener('click', async () => {
-      try {
-        const lyricsResponse = await fetch(`/lyrics?track=${encodeURIComponent(track.name)}&artist=${encodeURIComponent(track.artists[0].name)}`);
-        const lyricsData = await lyricsResponse.json();
-        const lyricsDiv = document.getElementById('lyrics');
-        lyricsDiv.textContent = lyricsData.lyrics;
-      } catch (error) {
-        console.error('Error fetching lyrics:', error);
-        const lyricsDiv = document.getElementById('lyrics');
-        lyricsDiv.textContent = 'Lyrics not available.';
-      }
-      playTrack(track);
-    });
-
-    resultsDiv.appendChild(trackDiv);
-  });
-});
-
-// Event listener for next button
-document.getElementById('nextButton').addEventListener('click', () => {
-  playNextTrack();
-});
-
-// Event listener for previous button
-document.getElementById('previousButton').addEventListener('click', () => {
-  playPreviousTrack();
-});
-
+// Navigation
 const playNextTrack = () => {
-  currentTrackIndex++;
-  if (currentTrackIndex < shuffledPlaylist.length) {
-    playTrack(shuffledPlaylist[currentTrackIndex]);
-  } else {
-    // If the end of the playlist is reached, loop back to the beginning
-    currentTrackIndex = 0;
-    playTrack(shuffledPlaylist[currentTrackIndex]);
-  }
+  currentTrackIndex = (currentTrackIndex + 1) % queue.length;
+  playTrack(queue[currentTrackIndex]);
 };
 
 const playPreviousTrack = () => {
-  if (currentPlaylist.length > 0) {
-    currentTrackIndex = (currentTrackIndex - 1 + currentPlaylist.length) % currentPlaylist.length;
-    playTrack(currentPlaylist[currentTrackIndex]);
+  currentTrackIndex = (currentTrackIndex - 1 + queue.length) % queue.length;
+  playTrack(queue[currentTrackIndex]);
+};
+
+// Lyrics
+const fetchLyrics = async (track) => {
+  try {
+    const response = await fetch(`/lyrics?track=${encodeURIComponent(track.name)}&artist=${encodeURIComponent(track.artists[0]?.name || '')}`);
+    const data = await response.json();
+    document.getElementById('lyrics').textContent = data.lyrics || 'Lyrics not available.';
+  } catch (error) {
+    console.error('Lyrics error:', error);
+    document.getElementById('lyrics').textContent = 'Lyrics not available.';
   }
 };
+
+// Shuffle toggle
+document.getElementById('shuffleButton').addEventListener('click', () => {
+  isShuffled = !isShuffled;
+  if (queue.length > 0) {
+    queue = isShuffled ? shuffleArray(queue) : shuffleArray(queue); // Toggle shuffle
+    if (currentTrackIndex < queue.length) {
+      playTrack(queue[currentTrackIndex]);
+    }
+  }
+});
+
+// Controls
+document.getElementById('searchButton').addEventListener('click', () => {
+  searchTracks(document.getElementById('searchInput').value);
+});
+
+document.getElementById('searchInput').addEventListener('input', debounce((e) => {
+  searchTracks(e.target.value);
+}, 500));
+
+document.getElementById('nextButton').addEventListener('click', playNextTrack);
+document.getElementById('previousButton').addEventListener('click', playPreviousTrack);
+
+document.getElementById('goBack').addEventListener('click', () => {
+  document.getElementById('player').style.display = 'none';
+  document.getElementById('results').style.display = 'flex';
+  document.getElementById('search').style.display = 'block';
+  document.getElementById('searchInput').value = '';
+  if (audioPlayer) {
+    audioPlayer.pause();
+    audioPlayer.currentTime = 0;
+  }
+});
+
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  if (document.getElementById('player').style.display !== 'none') {
+    switch (e.code) {
+      case 'Space':
+        e.preventDefault();
+        if (audioPlayer.paused) audioPlayer.play();
+        else audioPlayer.pause();
+        break;
+      case 'ArrowRight':
+        playNextTrack();
+        break;
+      case 'ArrowLeft':
+        playPreviousTrack();
+        break;
+    }
+  } else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
+    e.preventDefault();
+    document.getElementById('searchButton').click();
+  }
+});

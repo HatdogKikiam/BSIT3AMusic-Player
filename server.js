@@ -1,11 +1,20 @@
 const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const { body, validationResult } = require('express-validator');
 const axios = require('axios');
 const querystring = require('querystring');
 require('dotenv').config();
 const path = require('path');
 
 const app = express();
-const port = 8888;
+const port = process.env.PORT || 8888;
+
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 100 // limit each IP to 100 requests per windowMs
+});
 
 const client_id = process.env.CLIENT_ID;
 const client_secret = process.env.CLIENT_SECRET;
@@ -28,19 +37,32 @@ const getAccessToken = async () => {
 getAccessToken();
 setInterval(getAccessToken, 3600 * 1000);
 
+app.use(helmet());
+app.use(cors());
+app.use(limiter);
+app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.get('/search', async (req, res) => {
+app.get('/search', [
+  body('q').isLength({ min: 1, max: 100 }).withMessage('Query must be 1-100 chars'),
+], async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    return res.status(400).json({ errors: errors.array() });
+  }
+
   try {
     const query = req.query.q;
-    const response = await axios.get(`https://api.spotify.com/v1/search?q=${query}&type=track`, {
+    const response = await axios.get(`https://api.spotify.com/v1/search?q=${encodeURIComponent(query)}&type=track`, {
       headers: {
-        'Authorization': `Bearer ${access_token}`
+        'Authorization': `Bearer ${access_token}`,
+        'Accept': 'application/json'
       }
     });
     res.json(response.data);
   } catch (error) {
-    res.status(500).send('Error fetching search results');
+    console.error('Search error:', error.message);
+    res.status(500).json({ error: 'Error fetching search results' });
   }
 });
 
@@ -48,14 +70,20 @@ app.get('/lyrics', async (req, res) => {
   try {
     const track = req.query.track;
     const artist = req.query.artist;
-    // Use a lyrics API here, for example, Genius API
-    // This is a placeholder response
-    res.json({ lyrics: `Lyrics for ${track} by ${artist}` });
+    // Free lyrics API stub (lyrics.ovh)
+    const response = await axios.get(`https://api.lyrics.ovh/v1/${artist}/${track}`);
+    res.json({ lyrics: response.data.lyrics || 'Lyrics not found.' });
   } catch (error) {
-    res.status(500).send('Error fetching lyrics');
+    console.error('Lyrics error:', error.message);
+    res.status(500).json({ error: 'Lyrics not available' });
   }
+});
+
+app.get('/health', (req, res) => {
+  res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
 app.listen(port, () => {
   console.log(`Server running at http://localhost:${port}/`);
+  console.log(`Health check: http://localhost:${port}/health`);
 });
